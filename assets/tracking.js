@@ -4,7 +4,8 @@ var GA_ID = "";        // Google Analytics 4, looks like "G-XXXXXXXXXX"
 var META_PIXEL_ID = ""; // Meta (Facebook) Pixel, a 15-16 digit number
 
 (function () {
-  var isThanks = /\/thanks/.test(location.pathname);
+  /* Any thank-you page (/thanks, /trust-thanks) counts as a lead. */
+  var isThanks = /thanks/.test(location.pathname);
 
   if (GA_ID) {
     var s = document.createElement("script");
@@ -29,10 +30,11 @@ var META_PIXEL_ID = ""; // Meta (Facebook) Pixel, a 15-16 digit number
     if (isThanks) fbq("track", "Lead");
   }
 
-  /* Carry the traffic source (e.g. the gun-show QR code) into the lead form. */
+  /* Carry the traffic source (e.g. the gun-show QR code, or which Meta ad)
+     into the lead form. utm_content holds the ad name for Meta ads. */
   try {
     var p = new URLSearchParams(location.search);
-    var src = [p.get("utm_source"), p.get("utm_medium"), p.get("utm_campaign")].filter(Boolean).join(" / ");
+    var src = [p.get("utm_source"), p.get("utm_medium"), p.get("utm_campaign"), p.get("utm_content")].filter(Boolean).join(" / ");
     if (src) sessionStorage.setItem("gt_source", src);
     var saved = sessionStorage.getItem("gt_source");
     if (saved) {
