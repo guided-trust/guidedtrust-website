@@ -1,7 +1,7 @@
 /* Guided Trust tracking — paste your IDs between the quotes, save, redeploy.
    Leave blank to keep tracking off. */
 var GA_ID = "";        // Google Analytics 4, looks like "G-XXXXXXXXXX"
-var META_PIXEL_ID = ""; // Meta (Facebook) Pixel, a 15-16 digit number
+var META_PIXEL_ID = "1015465361636848"; // Meta (Facebook) Pixel, a 15-16 digit number
 
 (function () {
   /* Any thank-you page (/thanks, /trust-thanks) counts as a lead. */
