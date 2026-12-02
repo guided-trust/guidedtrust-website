@@ -24,10 +24,42 @@
   <h1>Thanks. We'll call you soon.</h1>
   <p class="lead" style="margin:20px auto 30px">Clay or Jeff will call you from (385) 293-3313 within one business day. Want to skip the wait? Pick a time for your free 15-minute call now.</p>
   <div class="cta-row" style="justify-content:center">
-    <a class="btn gold" href="https://calendly.com/clay-guidedtrustco/30min">Pick a Time Now</a>
+    <a class="btn gold" id="book-btn" href="https://calendly.com/clay-guidedtrustco/30min">Pick a Time Now</a>
     <a class="btn ghost" href="tel:+13852933313">Call (385) 293-3313</a>
   </div>
+  <div id="booking" style="display:none;margin-top:28px;min-width:320px;height:700px"></div>
+  <p id="booked-msg" class="lead" style="display:none;margin-top:24px"><strong>You're booked.</strong> Check your email for the details. We'll call you at your scheduled time.</p>
 </div></section>
+<script src="https://assets.calendly.com/assets/external/widget.js" async></script>
+<script>
+/* Open Calendly inline (prefilled from the form) and, when the lead books,
+   tell the follow-up system so it stops the automated texts. */
+(function () {
+  var lead = {};
+  try { lead = JSON.parse(sessionStorage.getItem("gt_lead") || "{}"); } catch (e) {}
+  var url = "https://calendly.com/clay-guidedtrustco/30min?hide_gdpr_banner=1"
+    + (lead.name ? "&name=" + encodeURIComponent(lead.name) : "")
+    + (lead.email ? "&email=" + encodeURIComponent(lead.email) : "");
+  document.getElementById("book-btn").addEventListener("click", function (e) {
+    if (!window.Calendly) return; /* widget not loaded: follow the normal link */
+    e.preventDefault();
+    var box = document.getElementById("booking");
+    box.style.display = "block";
+    window.Calendly.initInlineWidget({ url: url, parentElement: box });
+    box.scrollIntoView({ behavior: "smooth" });
+  });
+  window.addEventListener("message", function (e) {
+    if (e.origin !== "https://calendly.com" || !e.data || e.data.event !== "calendly.event_scheduled") return;
+    document.getElementById("booked-msg").style.display = "block";
+    if (lead.phone) {
+      fetch("/.netlify/functions/sdr-booked", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: lead.phone })
+      }).catch(function () {});
+    }
+  });
+})();
+</script>
 
 <footer class="site"><div class="wrap">
   <div class="cols">

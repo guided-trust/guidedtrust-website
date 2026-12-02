@@ -156,7 +156,15 @@
     btn.disabled = no; btn.style.opacity = no ? ".5" : "1";
   }
   sel.addEventListener("change", check);
-  document.getElementById("lead-form").addEventListener("submit", function (e) { if (blocked.indexOf(sel.value) !== -1) e.preventDefault(); });
+  document.getElementById("lead-form").addEventListener("submit", function (e) {
+    if (blocked.indexOf(sel.value) !== -1) { e.preventDefault(); return; }
+    /* Hand name/email/phone to the thank-you page so the Calendly booking is
+       prefilled and can tell the follow-up system the lead already booked. */
+    try {
+      var f = e.target;
+      sessionStorage.setItem("gt_lead", JSON.stringify({ name: f.name.value, email: f.email.value, phone: f.phone.value }));
+    } catch (err) {}
+  });
 })();
 </script>
 <script src="/assets/tracking.js"></script>
