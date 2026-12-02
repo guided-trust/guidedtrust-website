@@ -14,7 +14,7 @@ export async function handler(event) {
     if (payload.data?.["bot-field"]) return { statusCode: 200, body: "spam" };
 
     const lead = leadFromSubmission(payload, new Date());
-    const store = leadsStore();
+    const store = leadsStore({ strong: false });
     if (BLOCKED_STATES.includes(lead.state)) lead.status = "stopped", lead.stopReason = "unserved state";
     if (!lead.phone) lead.status = "stopped", lead.stopReason = "invalid phone";
 

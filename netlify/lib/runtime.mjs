@@ -4,8 +4,11 @@ import * as svc from "./services.mjs";
 
 export const env = svc.env;
 
-export function leadsStore() {
-  return getStore({ name: "sdr-leads", consistency: "strong" });
+// Strong consistency only works in modern (v2) functions. The classic
+// submission-created event function runs in Lambda-compat mode, which has no
+// uncached edge URL, so it must use the default (eventual) consistency.
+export function leadsStore({ strong = true } = {}) {
+  return strong ? getStore({ name: "sdr-leads", consistency: "strong" }) : getStore("sdr-leads");
 }
 
 export async function loadAllLeads(store) {
