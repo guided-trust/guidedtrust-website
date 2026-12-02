@@ -7,7 +7,8 @@
 //   SDR_TEST_NUMBERS     optional comma list of E.164 numbers; when set, lead texts
 //                        go ONLY to leads whose phone is on this list (dry-run otherwise)
 //   QUO_API_KEY          Quo (OpenPhone) API key
-//   QUO_FROM_NUMBER      Quo number to send from, E.164 (e.g. +18015551234)
+//   QUO_FROM_NUMBER      Quo number to send from (default +13852933313)
+//   QUO_PHONE_NUMBER_ID  Quo inbox id for that number (default PNGdRRJdy5)
 //   ALERT_PHONES         comma list of Clay's and Jeff's cells, E.164
 //   ALERT_EMAILS         comma list of emails for alerts (default hello@guidedtrustco.com)
 //   RESEND_API_KEY       Resend key for drip emails
@@ -15,7 +16,10 @@
 //   BIGIN_CLIENT_ID / BIGIN_CLIENT_SECRET / BIGIN_REFRESH_TOKEN   Zoho self-client
 //   BIGIN_ACCOUNTS_URL   default https://accounts.zoho.com
 //   BIGIN_API_URL        default https://www.zohoapis.com/bigin/v2
-//   BIGIN_PIPELINE_ID / BIGIN_SUB_PIPELINE / BIGIN_STAGE_NEW
+//   BIGIN_PIPELINE_ID    default 7535618000000091023 (Sales Pipeline layout)
+//   BIGIN_SUB_PIPELINE   default "Sales Pipeline Standard"
+//   BIGIN_STAGE_NEW      API value for new leads, default "Qualification" (Not Yet Contacted)
+//   BIGIN_STAGE_TEXTED   default "Needs Analysis" (Texted / Awaiting Reply)
 //   SDR_SECRET           random string; protects webhook + unsubscribe links
 
 export const CALENDLY = "https://calendly.com/clay-guidedtrustco/30min";
@@ -29,12 +33,12 @@ export const FIRST_TEXT_DELAY_MIN = 7;
 export const CONNECTED_CALL_SECONDS = 60; // a call this long counts as "connected"
 
 export const TEXTS = {
-  t1a: (l) => `Hi ${l.first}, this is Clay and Jeff with Guided Trust. We just got your request about a living trust and tried giving you a quick call. We'd love to hear what you're looking for and walk you through your options. Do you have 5 minutes today, or would tomorrow work better? Reply STOP to opt out.`,
-  t1b: (l) => `Hi ${l.first}, this is Clay and Jeff with Guided Trust. Thanks for your request about a living trust! One of us will give you a call shortly. If it's easier, you can grab a time for your free 15-minute call here: ${CALENDLY} Reply STOP to opt out.`,
-  t1c: (l) => `Good morning ${l.first}, this is Clay and Jeff with Guided Trust. Thanks for your request about a living trust last night. We'll give you a call this morning, or you can pick a time that works for your free 15-minute call here: ${CALENDLY} Reply STOP to opt out.`,
-  t2: (l) => `Hi ${l.first}, it's Clay and Jeff with Guided Trust. We just tried you again about your estate plan. We'd love to hear what you're hoping to get done and show you how simple it can be. Would this afternoon or tomorrow morning be better?`,
-  t3: (l) => `Hi ${l.first}, Clay and Jeff here from Guided Trust. If you're still weighing your options, we're happy to walk you through what's in a complete plan: trust, will, powers of attorney and your first deed, $1,195 flat. Grab a free 15-minute call whenever it works: ${CALENDLY}`,
-  t5: (l) => `Hi ${l.first}, Clay and Jeff from Guided Trust. We've reached out a few times since you asked about getting your estate plan set up. We don't want to keep bothering you, so we'll close out our follow-ups for now. If it's still on your list, just reply YES and we'll pick right back up.`,
+  t1a: (l) => `Hi ${l.first}, it's Clay & Jeff with Guided Trust. Got your request about a living trust and just tried calling you. When's a good time for a quick 5-minute call, today or tomorrow? Reply STOP to opt out.`,
+  t1b: (l) => `Hi ${l.first}, it's Clay & Jeff with Guided Trust. Got your request about a living trust. One of us will call you shortly. If it's easier, grab a time for your free 15-minute call here: ${CALENDLY} Reply STOP to opt out.`,
+  t1c: (l) => `Morning ${l.first}, it's Clay & Jeff with Guided Trust. Got your request about a living trust last night. We'll give you a call this morning, or you can pick a time here: ${CALENDLY} Reply STOP to opt out.`,
+  t2: (l) => `Hi ${l.first}, Clay & Jeff with Guided Trust again. Just tried you about your estate plan. Would this afternoon or tomorrow morning work better for a quick call?`,
+  t3: (l) => `Hi ${l.first}, Clay & Jeff with Guided Trust. Still thinking about your trust? It's one phone call and we handle the paperwork, including your first deed. Grab 15 minutes whenever it works: ${CALENDLY}`,
+  t5: (l) => `Hi ${l.first}, Clay & Jeff with Guided Trust. We've reached out a few times and don't want to keep bugging you, so we'll close out our follow-ups. If you still want to get your plan done, just reply YES.`,
 };
 
 // Day-based steps after day 1. day = calendar days after the lead's local start day.
@@ -102,5 +106,7 @@ export const STATE_TZ = {
   Texas: "America/Chicago", Utah: "America/Denver", Vermont: "America/New_York", Virginia: "America/New_York",
   Washington: "America/Los_Angeles", "West Virginia": "America/New_York", Wisconsin: "America/Chicago", Wyoming: "America/Denver",
 };
+
+export const OPT_OUT_TAG = "Opt Out - Do Not Contact";
 
 export const BLOCKED_STATES = ["Maryland", "Massachusetts", "Ohio"];

@@ -59,7 +59,7 @@ export function stop(lead, reason, now) {
 }
 
 function connected(calls) {
-  return calls.some((c) => (c.duration || 0) >= CONNECTED_CALL_SECONDS);
+  return calls.some((c) => c.outcome === "connected" || (c.duration || 0) >= CONNECTED_CALL_SECONDS);
 }
 function outboundAttempts(calls) {
   return calls.filter((c) => c.direction === "outgoing" || c.direction === "outbound");
@@ -109,7 +109,10 @@ async function sendText(ctx, lead, id, now) {
   const r = await ctx.svc.quoSend(lead.phone, content);
   lead.sent[id] = { at: now.toISOString(), ok: r.ok, status: r.status };
   log(lead, `${id} text ${r.ok ? "sent" : "FAILED " + (r.status || r.error)}`, now);
-  if (r.ok) await ctx.svc.biginNote(lead, `Auto text ${id.toUpperCase()}`, content);
+  if (r.ok) {
+    await ctx.svc.biginNote(lead, `Auto text ${id.toUpperCase()}`, content);
+    if (id.startsWith("t1")) await ctx.svc.biginSetStage?.(lead, ctx.stageTexted || "Needs Analysis");
+  }
 }
 
 async function sendDripEmail(ctx, lead, id, now) {

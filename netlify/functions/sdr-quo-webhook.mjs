@@ -3,7 +3,7 @@
 //   https://guidedtrustco.com/.netlify/functions/sdr-quo-webhook?key=<SDR_SECRET>
 import { handleInbound, stop } from "../lib/engine.mjs";
 import { leadsStore, saveLead, findLeadByPhone, alertTeam, env } from "../lib/runtime.mjs";
-import { biginNote } from "../lib/services.mjs";
+import { biginNote, biginTagOptOut, biginSetStage } from "../lib/services.mjs";
 import { CONNECTED_CALL_SECONDS } from "../lib/config.mjs";
 
 export default async (req) => {
@@ -23,6 +23,7 @@ export default async (req) => {
     const kind = handleInbound(lead, text, now);
     await saveLead(store, lead);
     await biginNote(lead, kind === "optout" ? "Opted out by text" : "Lead replied by text", text);
+    if (kind === "optout") await biginTagOptOut(lead);
     await alertTeam(kind === "optout"
       ? `${lead.name} ${lead.phone} texted STOP. Opted out; no more texts or emails.`
       : `REPLY from ${lead.name} ${lead.phone}:\n"${text}"\nCadence stopped. Reply from Quo.`, `Reply from ${lead.name}`);
@@ -34,6 +35,7 @@ export default async (req) => {
     for (const p of others) {
       const lead = await findLeadByPhone(store, p);
       if (!lead) continue;
+      if (obj.outgoingOutcome === "connected" && stop(lead, "call connected", now)) { await saveLead(store, lead); continue; }
       const dur = obj.duration ?? (obj.completedAt && obj.answeredAt ? (new Date(obj.completedAt) - new Date(obj.answeredAt)) / 1000 : 0);
       if (dur >= CONNECTED_CALL_SECONDS && stop(lead, "call connected", now)) {
         await saveLead(store, lead);

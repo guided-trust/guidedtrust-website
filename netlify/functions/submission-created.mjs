@@ -3,7 +3,7 @@
 import { connectLambda } from "@netlify/blobs";
 import { leadFromSubmission, newLeadAlert } from "../lib/engine.mjs";
 import { leadsStore, saveLead, alertTeam } from "../lib/runtime.mjs";
-import { biginCreateLead } from "../lib/services.mjs";
+import { biginCreateLead, quoCreateContact, quoPriorOptOut } from "../lib/services.mjs";
 import { BLOCKED_STATES } from "../lib/config.mjs";
 
 export async function handler(event) {
@@ -29,9 +29,17 @@ export async function handler(event) {
     }
 
     lead.bigin = await biginCreateLead(lead).catch(() => ({}));
+    // Never text anyone tagged "Opt Out - Do Not Contact" in Bigin or who ever texted STOP to us.
+    if (lead.bigin.optedOut || (lead.phone && (await quoPriorOptOut(lead.phone)))) {
+      lead.optOut = true; lead.emailOptOut = true;
+      lead.status = "stopped"; lead.stopReason = "previously opted out (Bigin tag or STOP)";
+    } else if (lead.phone && lead.status === "active") {
+      await quoCreateContact(lead);
+    }
     await saveLead(store, lead);
     if (lead.phone) await store.set(`phone/${lead.phone}`, lead.id);
-    await alertTeam(newLeadAlert(lead), `New lead: ${lead.name}`);
+    await alertTeam(newLeadAlert(lead) + (lead.optOut ? "\n⚠️ PREVIOUSLY OPTED OUT. Do not text; call only if they ask." : "")
+      + (lead.bigin.existing ? "\n(Already in Bigin from an older list.)" : ""), `New lead: ${lead.name}`);
     return { statusCode: 200, body: "ok" };
   } catch (e) {
     console.error("submission-created failed", e);

@@ -31,6 +31,7 @@ export function makeCtx() {
   return {
     svc,
     secret: env("SDR_SECRET", "dev"),
+    stageTexted: env("BIGIN_STAGE_TEXTED", "Needs Analysis"),
     // A lead gets real texts/emails only when the kill switch is on, and (if a
     // test list is set) only when their number is on it.
     live: (lead) => enabled && (testNumbers.length === 0 || testNumbers.includes(lead.phone)),

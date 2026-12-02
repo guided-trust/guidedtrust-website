@@ -14,8 +14,10 @@ export function toE164(raw) {
 // ---------- Quo (OpenPhone public API) ----------
 const QUO = "https://api.openphone.com/v1";
 
+const quoFrom = () => env("QUO_PHONE_NUMBER_ID", "PNGdRRJdy5");
+
 export async function quoSend(to, content) {
-  const key = env("QUO_API_KEY"), from = env("QUO_FROM_NUMBER");
+  const key = env("QUO_API_KEY"), from = quoFrom();
   if (!key || !from) return { ok: false, error: "Quo not configured" };
   try {
     const r = await fetch(`${QUO}/messages`, {
@@ -32,16 +34,45 @@ export async function quoSend(to, content) {
   }
 }
 
-let phoneNumberIdCache;
-async function quoPhoneNumberId() {
-  if (phoneNumberIdCache) return phoneNumberIdCache;
-  const key = env("QUO_API_KEY"), from = env("QUO_FROM_NUMBER");
-  const r = await fetch(`${QUO}/phone-numbers`, { headers: { Authorization: key } });
-  if (!r.ok) return null;
-  const j = await r.json();
-  const hit = (j.data || []).find((n) => n.number === from || n.formattedNumber === from);
-  phoneNumberIdCache = hit?.id || null;
-  return phoneNumberIdCache;
+async function quoPhoneNumberId() { return quoFrom(); }
+
+// Create the lead as a Quo contact BEFORE the first text, so replies show a name.
+export async function quoCreateContact(lead) {
+  const key = env("QUO_API_KEY");
+  if (!key) return { ok: false };
+  const [firstName, ...rest] = lead.name.split(" ");
+  try {
+    const r = await fetch(`${QUO}/contacts`, {
+      method: "POST",
+      headers: { Authorization: key, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        defaultFields: {
+          firstName, lastName: rest.join(" ") || undefined,
+          phoneNumbers: [{ name: "mobile", value: lead.phone }],
+          emails: lead.email ? [{ name: "email", value: lead.email }] : undefined,
+          company: "Facebook lead",
+        },
+        source: "guidedtrust-sdr",
+      }),
+    });
+    if (!r.ok) console.error("quoCreateContact", r.status, await r.text());
+    return { ok: r.ok };
+  } catch (e) { console.error("quoCreateContact error", e); return { ok: false }; }
+}
+
+// True if this number has ever texted STOP (or similar) to our Quo number.
+export async function quoPriorOptOut(phone) {
+  const key = env("QUO_API_KEY");
+  if (!key) return false;
+  try {
+    const q = new URLSearchParams({ phoneNumberId: quoFrom(), maxResults: "50" });
+    q.append("participants", phone);
+    const r = await fetch(`${QUO}/messages?${q}`, { headers: { Authorization: key } });
+    if (!r.ok) return false;
+    const j = await r.json();
+    return (j.data || []).some((m) => m.direction === "incoming" &&
+      /^\s*(stop|stopall|unsubscribe|cancel|end|quit)\b/i.test(m.text || m.body || ""));
+  } catch { return false; }
 }
 
 // Calls between our Quo number and the lead since `since` (Date).
@@ -59,6 +90,7 @@ export async function quoCalls(leadPhone, since) {
     const j = await r.json();
     return (j.data || []).map((c) => ({
       direction: c.direction, status: c.status, duration: c.duration || 0,
+      outcome: c.outgoingOutcome || c.outcome || null,
       createdAt: c.createdAt, completedAt: c.completedAt,
     }));
   } catch (e) {
@@ -123,34 +155,65 @@ async function bigin(path, method = "GET", body) {
   }
 }
 
-// Creates a Contact and a Pipeline record (deal). Returns { contactId, dealId }.
+const OPT_OUT_TAG = "Opt Out - Do Not Contact";
+const stageNew = () => env("BIGIN_STAGE_NEW", "Qualification");
+const ACTIVE_STAGES = () => [stageNew(), env("BIGIN_STAGE_TEXTED", "Needs Analysis")];
+
+// Existing Bigin contact with this phone (the 6,000 re-engagement list), or null.
+export async function biginFindContact(phone) {
+  const ten = phone.replace(/^\+1/, "");
+  for (const variant of [phone, ten, `(${ten.slice(0, 3)}) ${ten.slice(3, 6)}-${ten.slice(6)}`]) {
+    const j = await bigin(`/Contacts/search?phone=${encodeURIComponent(variant)}`);
+    const hit = j?.data?.find((c) => !/support@bigin\.com/i.test(c.Email || "") && c.First_Name !== "First Name");
+    if (hit) return hit;
+  }
+  return null;
+}
+
+export function hasOptOutTag(contact) {
+  return (contact?.Tag || []).some((t) => (t.name || t) === OPT_OUT_TAG);
+}
+
+// Reuses an existing contact (keeping its opt-out tag) or creates one, then a deal.
+// Returns { contactId, dealId, existing, optedOut }.
 export async function biginCreateLead(lead) {
-  const [first, ...rest] = lead.name.split(" ");
-  const c = await bigin("/Contacts", "POST", {
-    data: [{
-      First_Name: first, Last_Name: rest.join(" ") || "(no last name)",
-      Email: lead.email || undefined, Mobile: lead.phone,
-      Mailing_State: lead.state,
-      Description: lead.summary,
-    }],
-  });
-  const contactId = c?.data?.[0]?.details?.id || null;
-  const pipelineId = env("BIGIN_PIPELINE_ID");
-  let dealId = null;
-  if (pipelineId) {
-    const d = await bigin("/Pipelines", "POST", {
+  const existing = await biginFindContact(lead.phone);
+  if (existing && hasOptOutTag(existing)) return { contactId: existing.id, dealId: null, existing: true, optedOut: true };
+  let contactId = existing?.id || null;
+  if (!contactId) {
+    const [first, ...rest] = lead.name.split(" ");
+    const c = await bigin("/Contacts", "POST", {
       data: [{
-        Deal_Name: `${lead.name} – Facebook Wave 1`,
-        Stage: env("BIGIN_STAGE_NEW", "New"),
-        Sub_Pipeline: env("BIGIN_SUB_PIPELINE") || undefined,
-        Pipeline: { id: pipelineId },
-        Contact_Name: contactId ? { id: contactId } : undefined,
+        First_Name: first, Last_Name: rest.join(" ") || "(no last name)",
+        Email: lead.email || undefined, Mobile: lead.phone, Mailing_State: lead.state,
         Description: lead.summary,
       }],
     });
-    dealId = d?.data?.[0]?.details?.id || null;
+    contactId = c?.data?.[0]?.details?.id || null;
   }
-  return { contactId, dealId };
+  const close = new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10);
+  const d = await bigin("/Pipelines", "POST", {
+    data: [{
+      Deal_Name: `${lead.name} – Facebook Wave 1`,
+      Pipeline: { id: env("BIGIN_PIPELINE_ID", "7535618000000091023") },
+      Sub_Pipeline: env("BIGIN_SUB_PIPELINE", "Sales Pipeline Standard"),
+      Stage: stageNew(),
+      Closing_Date: close,
+      Contact_Name: contactId ? { id: contactId } : undefined,
+      Description: lead.summary,
+    }],
+  });
+  return { contactId, dealId: d?.data?.[0]?.details?.id || null, existing: !!existing, optedOut: false };
+}
+
+export async function biginSetStage(lead, stage) {
+  if (!lead.bigin?.dealId) return;
+  await bigin("/Pipelines", "PUT", { data: [{ id: lead.bigin.dealId, Stage: stage }] });
+}
+
+export async function biginTagOptOut(lead) {
+  if (!lead.bigin?.contactId) return;
+  await bigin(`/Contacts/actions/add_tags?ids=${lead.bigin.contactId}&tag_names=${encodeURIComponent(OPT_OUT_TAG)}`, "POST");
 }
 
 export async function biginNote(lead, title, content) {
@@ -162,12 +225,12 @@ export async function biginNote(lead, title, content) {
   });
 }
 
-// True if Clay/Jeff moved the deal out of the "New" stage (=> stop the cadence).
+// True once Clay/Jeff move the deal past "Not Yet Contacted" / "Texted" (=> stop).
 export async function biginMovedPastNew(lead) {
   if (!lead.bigin?.dealId) return false;
   const j = await bigin(`/Pipelines/${lead.bigin.dealId}?fields=Stage`);
   const stage = j?.data?.[0]?.Stage;
-  return !!stage && stage !== env("BIGIN_STAGE_NEW", "New");
+  return !!stage && !ACTIVE_STAGES().includes(stage);
 }
 
 export { env };
