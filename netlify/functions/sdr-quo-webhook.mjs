@@ -1,14 +1,16 @@
 // Quo (OpenPhone) webhook: inbound texts and completed calls.
 // Register in Quo for message.received and call.completed, pointing at
-//   https://guidedtrustco.com/.netlify/functions/sdr-quo-webhook?key=<SDR_SECRET>
+//   https://guidedtrustco.com/hooks/quo/<SDR_SECRET>
+// (Quo rejects URLs with a query string, so the key is part of the path.)
 import { handleInbound, stop } from "../lib/engine.mjs";
 import { leadsStore, saveLead, findLeadByPhone, alertTeam, env } from "../lib/runtime.mjs";
 import { biginNote, biginTagOptOut, biginSetStage } from "../lib/services.mjs";
 import { CONNECTED_CALL_SECONDS } from "../lib/config.mjs";
 
-export default async (req) => {
-  const url = new URL(req.url);
-  if (url.searchParams.get("key") !== env("SDR_SECRET")) return new Response("forbidden", { status: 403 });
+export default async (req, context) => {
+  const key = context?.params?.key || new URL(req.url).searchParams.get("key");
+  if (!key || key !== env("SDR_SECRET")) return new Response("forbidden", { status: 403 });
+  if (req.method !== "POST") return new Response("ok"); // lets Quo/browsers check the URL
   const evt = await req.json().catch(() => ({}));
   const type = evt.type || "";
   const obj = evt.data?.object || {};
@@ -46,3 +48,5 @@ export default async (req) => {
   }
   return new Response("ignored");
 };
+
+export const config = { path: "/hooks/quo/:key" };
