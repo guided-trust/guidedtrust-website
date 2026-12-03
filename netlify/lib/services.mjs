@@ -234,3 +234,47 @@ export async function biginMovedPastNew(lead) {
 }
 
 export { env };
+
+// ---------- Calendly (read-only; personal access token) ----------
+const CAL = "https://api.calendly.com";
+async function cal(path) {
+  const tok = env("CALENDLY_TOKEN");
+  if (!tok) return null;
+  try {
+    const r = await fetch(path.startsWith("http") ? path : `${CAL}${path}`, { headers: { Authorization: `Bearer ${tok}` } });
+    if (!r.ok) { console.error("calendly", path, r.status, (await r.text()).slice(0, 300)); return null; }
+    return r.json();
+  } catch (e) { console.error("calendly error", e); return null; }
+}
+export const calendlyConfigured = () => !!env("CALENDLY_TOKEN");
+
+// Scheduled events (active and canceled) starting in [minStart, maxStart].
+export async function calendlyEvents(minStart, maxStart) {
+  const me = await cal("/users/me");
+  const user = me?.resource?.uri;
+  if (!user) return null;
+  const out = [];
+  let url = `/scheduled_events?${new URLSearchParams({ user, min_start_time: minStart.toISOString(), max_start_time: maxStart.toISOString(), count: "100", sort: "start_time:asc" })}`;
+  while (url) {
+    const j = await cal(url);
+    if (!j) return out.length ? out : null;
+    out.push(...(j.collection || []));
+    url = j.pagination?.next_page || null;
+  }
+  return out;
+}
+
+// Invitees of one event, reduced to what the SDR needs.
+export async function calendlyInvitees(eventUri) {
+  const j = await cal(`${eventUri}/invitees?count=100`);
+  if (!j) return null;
+  return (j.collection || []).map((i) => {
+    const qaPhone = (i.questions_and_answers || []).map((q) => toE164(q.answer)).find(Boolean);
+    return {
+      email: String(i.email || "").toLowerCase() || null,
+      phone: toE164(i.text_reminder_number) || qaPhone || null,
+      name: i.name, status: i.status, rescheduled: !!i.rescheduled,
+      noShow: !!i.no_show, rescheduleUrl: i.reschedule_url || null,
+    };
+  });
+}

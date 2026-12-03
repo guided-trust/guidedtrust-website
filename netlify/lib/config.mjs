@@ -21,6 +21,8 @@
 //   BIGIN_STAGE_NEW      API value for new leads, default "Qualification" (Not Yet Contacted)
 //   BIGIN_STAGE_TEXTED   default "Needs Analysis" (Texted / Awaiting Reply)
 //   SDR_SECRET           random string; protects webhook + unsubscribe links
+//   CALENDLY_TOKEN       Calendly personal access token (scope scheduled_events:read).
+//                        Turns on morning-of reminders and no-show / cancel re-entry.
 
 export const CALENDLY = "https://calendly.com/clay-guidedtrustco/30min";
 export const SITE = "https://guidedtrustco.com";
@@ -30,7 +32,20 @@ export const OPS_TZ = "America/Denver";
 export const TEXT_START_HOUR = 8;   // 8:00 am
 export const TEXT_END_HOUR = 20;    // 8:00 pm
 export const FIRST_TEXT_DELAY_MIN = 7;
-export const CONNECTED_CALL_SECONDS = 60; // a call this long counts as "connected"
+// Quo marks an outgoing call that reaches VOICEMAIL as "answered", and a greeting
+// plus a message easily runs past a minute. So only a call this long counts as a
+// real conversation. Shorter answered calls are treated as voicemail.
+export const CONNECTED_CALL_SECONDS = 150;
+// Answered calls between these two lengths could be either; the team gets a text
+// so they can reply "TALKED 1234" if they actually spoke.
+export const AMBIGUOUS_CALL_SECONDS = 40;
+// Follow-up text after a missed / voicemail call (must be under 7 minutes).
+export const POST_CALL_TEXT_DELAY_MIN = 3;
+// Calendly: how long after the start time we decide it was a no-show.
+export const NOSHOW_GRACE_MIN = 20;
+// Morning-of reminder, lead's local time.
+export const REMINDER_HOUR = 8;
+export const CALL_FROM_DISPLAY = "(385) 293-3313";
 
 export const TEXTS = {
   t1a: (l) => `Hi ${l.first}, it's Clay & Jeff with Guided Trust. Got your request about a living trust and just tried calling you. When's a good time for a quick 5-minute call, today or tomorrow? Reply STOP to opt out.`,
@@ -38,6 +53,14 @@ export const TEXTS = {
   t1c: (l) => `Morning ${l.first}, it's Clay & Jeff with Guided Trust. Got your request about a living trust last night. We'll give you a call this morning, or you can pick a time here: ${CALENDLY} Reply STOP to opt out.`,
   t2: (l) => `Hi ${l.first}, Clay & Jeff with Guided Trust again. Just tried you about your estate plan. Would this afternoon or tomorrow morning work better for a quick call?`,
   t3: (l) => `Hi ${l.first}, Clay & Jeff with Guided Trust. Still thinking about your trust? It's one phone call and we handle the paperwork, including your first deed. Grab 15 minutes whenever it works: ${CALENDLY}`,
+  // After a missed or voicemail call on a day with no scheduled text.
+  tpc: (l) => `Hi ${l.first}, it's Clay & Jeff with Guided Trust. Just tried calling you about your estate plan. When's a good time for a quick 5-minute call?`,
+  // Calendly: morning-of reminder, sent from the same number we call from.
+  rm: (l) => `${l.booking.greeting} ${l.first}! It's Clay & Jeff with Guided Trust. Reminder: we'll call you today at ${l.booking.when} for your free 15-minute call. We'll call from this number, ${CALL_FROM_DISPLAY}, so save it so you know it's us. Need a new time? ${l.booking.rescheduleUrl || CALENDLY}`,
+  // Calendly no-show: they go back into the cadence starting with this.
+  tns: (l) => `Hi ${l.first}, it's Clay & Jeff with Guided Trust. We called at ${l.booking?.when || "your scheduled time"} for your free call but couldn't reach you. No problem! Reply with a better time and we'll call you then, or grab a new spot here: ${CALENDLY}`,
+  // Calendly cancellation (not a reschedule).
+  tcx: (l) => `Hi ${l.first}, it's Clay & Jeff with Guided Trust. Saw your call got canceled, no problem. Want to find a better time? Reply here, or pick one: ${CALENDLY}`,
   t5: (l) => `Hi ${l.first}, Clay & Jeff with Guided Trust. We've reached out a few times and don't want to keep bugging you, so we'll close out our follow-ups. If you still want to get your plan done, just reply YES.`,
 };
 
