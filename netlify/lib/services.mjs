@@ -16,11 +16,21 @@ const QUO = "https://api.openphone.com/v1";
 
 const quoFrom = () => env("QUO_PHONE_NUMBER_ID", "PNGdRRJdy5");
 
+// Quo allows 10 requests a second. Leads are handled several at a time, so space
+// the requests out (8 a second) or texts could be refused.
+let quoNext = 0;
+async function quoFetch(url, opts) {
+  const at = Math.max(Date.now(), quoNext);
+  quoNext = at + 125;
+  if (at > Date.now()) await new Promise((r) => setTimeout(r, at - Date.now()));
+  return fetch(url, opts);
+}
+
 export async function quoSend(to, content) {
   const key = env("QUO_API_KEY"), from = quoFrom();
   if (!key || !from) return { ok: false, error: "Quo not configured" };
   try {
-    const r = await fetch(`${QUO}/messages`, {
+    const r = await quoFetch(`${QUO}/messages`, {
       method: "POST",
       headers: { Authorization: key, "Content-Type": "application/json" },
       body: JSON.stringify({ content, from, to: [to] }),
@@ -42,7 +52,7 @@ export async function quoCreateContact(lead) {
   if (!key) return { ok: false };
   const [firstName, ...rest] = lead.name.split(" ");
   try {
-    const r = await fetch(`${QUO}/contacts`, {
+    const r = await quoFetch(`${QUO}/contacts`, {
       method: "POST",
       headers: { Authorization: key, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -67,7 +77,7 @@ export async function quoPriorOptOut(phone) {
   try {
     const q = new URLSearchParams({ phoneNumberId: quoFrom(), maxResults: "50" });
     q.append("participants", phone);
-    const r = await fetch(`${QUO}/messages?${q}`, { headers: { Authorization: key } });
+    const r = await quoFetch(`${QUO}/messages?${q}`, { headers: { Authorization: key } });
     if (!r.ok) return false;
     const j = await r.json();
     return (j.data || []).some((m) => m.direction === "incoming" &&
@@ -85,7 +95,7 @@ export async function quoCalls(leadPhone, since) {
     if (!pid) return [];
     const q = new URLSearchParams({ phoneNumberId: pid, maxResults: "20", createdAfter: since.toISOString() });
     q.append("participants", leadPhone);
-    const r = await fetch(`${QUO}/calls?${q}`, { headers: { Authorization: key } });
+    const r = await quoFetch(`${QUO}/calls?${q}`, { headers: { Authorization: key } });
     if (!r.ok) { console.error("quoCalls", r.status, await r.text()); return []; }
     const j = await r.json();
     return (j.data || []).map((c) => ({
@@ -125,10 +135,15 @@ export async function sendEmail({ to, subject, text, html, unsubUrl, replyTo }) 
 
 // ---------- Bigin (Zoho) ----------
 let biginToken = { value: null, exp: 0 };
-async function biginAuth() {
+let biginRefresh = null; // one shared refresh, so parallel calls don't each ask Zoho for a token
+function biginAuth() {
+  if (biginToken.value && Date.now() < biginToken.exp) return biginToken.value;
+  biginRefresh ||= biginRefreshToken().finally(() => { biginRefresh = null; });
+  return biginRefresh;
+}
+async function biginRefreshToken() {
   const id = env("BIGIN_CLIENT_ID"), secret = env("BIGIN_CLIENT_SECRET"), refresh = env("BIGIN_REFRESH_TOKEN");
   if (!id || !secret || !refresh) return null;
-  if (biginToken.value && Date.now() < biginToken.exp) return biginToken.value;
   const q = new URLSearchParams({ refresh_token: refresh, client_id: id, client_secret: secret, grant_type: "refresh_token" });
   const r = await fetch(`${env("BIGIN_ACCOUNTS_URL", "https://accounts.zoho.com")}/oauth/v2/token?${q}`, { method: "POST" });
   const j = await r.json().catch(() => ({}));

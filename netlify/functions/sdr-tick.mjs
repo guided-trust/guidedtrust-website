@@ -1,7 +1,7 @@
 // Runs every minute: applies queued Quo calls, syncs Calendly bookings, advances
 // every lead through the cadence, and sends the 9am Mountain call list.
 import { processLead, callReminderLeads, reminderText, recordCall, applyBooking } from "../lib/engine.mjs";
-import { leadsStore, loadAllLeads, saveLead, makeCtx, alertTeam } from "../lib/runtime.mjs";
+import { leadsStore, loadAllLeads, saveLead, makeCtx, alertTeam, mapPool } from "../lib/runtime.mjs";
 import { calendlyConfigured, calendlyEvents, calendlyInvitees } from "../lib/services.mjs";
 import { localParts } from "../lib/time.mjs";
 import { OPS_TZ } from "../lib/config.mjs";
@@ -13,7 +13,7 @@ async function syncCalendly(store, leads, now) {
   const events = await calendlyEvents(new Date(now - 6 * 3600_000), new Date(now.getTime() + 21 * 86400_000));
   if (!events) return false;
   const byPhone = new Map(), byEmail = new Map();
-  for (const ev of events) {
+  const loaded = await mapPool(events, 8, async (ev) => {
     const uuid = ev.uri.split("/").pop();
     const start = new Date(ev.start_time);
     let cached = await store.get(`cal/${uuid}`, { type: "json" });
@@ -22,6 +22,9 @@ async function syncCalendly(store, leads, now) {
       const invitees = await calendlyInvitees(ev.uri);
       if (invitees) { cached = { status: ev.status, invitees }; await store.setJSON(`cal/${uuid}`, cached); }
     }
+    return { ev, uuid, cached };
+  });
+  for (const { ev, uuid, cached } of loaded) {
     for (const inv of cached?.invitees || []) {
       const b = {
         eventUuid: uuid, start: ev.start_time, end: ev.end_time,
@@ -50,7 +53,7 @@ async function syncCalendly(store, leads, now) {
 export default async () => {
   const now = new Date();
   const store = leadsStore();
-  const ctx = { ...makeCtx(), alert: (t) => alertTeam(t) };
+  const ctx = { ...makeCtx(), alert: (t) => alertTeam(t), checkStages: now.getUTCMinutes() % 5 === 0 };
   const leads = await loadAllLeads(store);
   const byId = new Map(leads.map((l) => [l.id, l]));
   const before = new Map(leads.map((l) => [l.id, JSON.stringify(l)]));
@@ -65,11 +68,15 @@ export default async () => {
   }
 
   // 2. Bookings made on the thank-you page (pause until Calendly confirms the time).
+  //    One listing finds them all, instead of a lookup per lead.
+  const last10 = (s) => String(s || "").replace(/\D/g, "").slice(-10);
+  const { blobs: marks } = await store.list({ prefix: "booked/" });
+  const bookedPhones = new Set(marks.map((b) => last10(b.key)));
   for (const lead of leads) {
     if (lead.status === "stopped" && lead.stopReason === "booked on Calendly") { // records from before this fix
       lead.status = "booked"; lead.stopReason = null; lead.bookedAt = lead.bookedAt || now.toISOString();
     }
-    if (lead.phone && (await store.get(`booked/${lead.phone}`))) {
+    if (lead.phone && bookedPhones.delete(last10(lead.phone))) {
       if (["active", "done"].includes(lead.status) && !lead.optOut) {
         lead.status = "booked"; lead.bookedAt = now.toISOString(); delete lead.pendingCall;
         lead.log.push(`${now.toISOString()} booked from the thank-you page (cadence paused)`);
@@ -90,14 +97,14 @@ export default async () => {
     }
   }
 
-  // 4. Advance every lead.
-  for (const lead of leads) {
+  // 4. Advance every lead, a few at a time.
+  await mapPool(leads, 5, async (lead) => {
     if (lead.status === "active" || lead.status === "booked") {
       try { await processLead(ctx, lead, now); } catch (e) { console.error("processLead", lead.id, e); }
     }
     delete lead._dirty;
     if (JSON.stringify(lead) !== before.get(lead.id)) await saveLead(store, lead);
-  }
+  });
 
   // 5. 9am Mountain call list.
   const mt = localParts(now, OPS_TZ);

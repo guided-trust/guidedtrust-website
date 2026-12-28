@@ -147,13 +147,24 @@ async function sendDripEmail(ctx, lead, id, now) {
   if (r.ok) await ctx.svc.biginNote(lead, `Drip email ${id.toUpperCase()}`, parts.subject);
 }
 
+// Stops the cadence if Clay or Jeff moved the deal along in Bigin. Checked right
+// before anything is sent, and for every lead on the ticks where ctx.checkStages
+// isn't false (every 5 minutes), instead of asking Bigin about every lead every minute.
+async function movedInBigin(ctx, lead, now) {
+  if (!(await ctx.svc.biginMovedPastNew(lead))) return false;
+  stop(lead, "moved past New in Bigin", now);
+  return true;
+}
+
 // ---------- the per-lead state machine (called every tick) ----------
 export async function processLead(ctx, lead, now) {
   if (lead.status === "booked") return processBooked(ctx, lead, now);
   if (lead.status !== "active") return lead;
   const created = anchor(lead);
 
-  if (await ctx.svc.biginMovedPastNew(lead)) { stop(lead, "moved past New in Bigin", now); return lead; }
+  const checked = ctx.checkStages !== false;
+  if (checked && (await movedInBigin(ctx, lead, now))) return lead;
+  const moved = async () => !checked && movedInBigin(ctx, lead, now); // last look before a send
 
   // ---- A missed / voicemail call just happened: text within POST_CALL_TEXT_DELAY_MIN ----
   if (lead.pendingCall) {
@@ -165,6 +176,7 @@ export async function processLead(ctx, lead, now) {
     if (!inWindow) {
       log(lead, "missed call outside texting hours: no post-call text", now);
     } else if (!lead.sent.t1) {
+      if (await moved()) return lead;
       await sendText(ctx, lead, lead.firstText || "t1a", now, "t1");
       lead.sent.t1.as = lead.firstText || "t1a";
       return lead;
@@ -174,9 +186,11 @@ export async function processLead(ctx, lead, now) {
       if (now.getTime() - lastAny < 5 * MIN) {
         log(lead, "missed call, but we texted under 5 min ago: no post-call text", now);
       } else if (step && step.kind === "callText" && now >= stepDayStart(lead, step)) {
+        if (await moved()) return lead;
         await sendText(ctx, lead, step.id, now);
         return lead;
       } else if (!lead.sent[`tpc_${p.ymd}`]) {
+        if (await moved()) return lead;
         await sendText(ctx, lead, "tpc", now, `tpc_${p.ymd}`);
         return lead;
       }
@@ -195,6 +209,7 @@ export async function processLead(ctx, lead, now) {
     if (lead.t1cAt && now < new Date(lead.t1cAt)) return lead;
     const calls = await callsSince(ctx, lead, created);
     if (connected(calls)) { lead.sent.t1 = { at: now.toISOString(), skipped: "connected" }; stop(lead, "call connected", now); return lead; }
+    if (await moved()) return lead;
     const id = lead.firstText || (outboundAttempts(calls).length ? "t1a" : lead.t1cAt ? "t1c" : "t1b");
     await sendText(ctx, lead, id, now, "t1");
     lead.sent.t1 = { ...(lead.sent.t1 || {}), at: now.toISOString(), as: id };
@@ -206,13 +221,16 @@ export async function processLead(ctx, lead, now) {
   if (!step) { lead.status = "done"; log(lead, "cadence complete", now); return lead; }
 
   if (step.kind === "email") {
-    if (now >= stepDue(lead, step)) await sendDripEmail(ctx, lead, step.id, now);
+    if (now >= stepDue(lead, step)) {
+      if (await moved()) return lead;
+      await sendDripEmail(ctx, lead, step.id, now);
+    }
     if (step.id === "e5" && lead.sent.e5) { lead.status = "done"; log(lead, "cadence complete (nurture)", now); }
     return lead;
   }
 
   if (step.kind === "text") {
-    if (now >= stepDue(lead, step) && textAllowed(lead, now)) await sendText(ctx, lead, step.id, now);
+    if (now >= stepDue(lead, step) && textAllowed(lead, now) && !(await moved())) await sendText(ctx, lead, step.id, now);
     return lead;
   }
 
@@ -222,7 +240,7 @@ export async function processLead(ctx, lead, now) {
   const calls = await callsSince(ctx, lead, dayStart);
   if (connected(calls)) { stop(lead, `call connected (${step.id} day)`, now); return lead; }
   const missedAWhileAgo = outboundAttempts(calls).some((c) => now - new Date(c.completedAt || c.createdAt) >= 2 * MIN);
-  if ((missedAWhileAgo || now >= stepDue(lead, step)) && textAllowed(lead, now)) {
+  if ((missedAWhileAgo || now >= stepDue(lead, step)) && textAllowed(lead, now) && !(await moved())) {
     await sendText(ctx, lead, step.id, now);
   }
   return lead;

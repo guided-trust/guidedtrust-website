@@ -11,14 +11,20 @@ export function leadsStore({ strong = true } = {}) {
   return strong ? getStore({ name: "sdr-leads", consistency: "strong" }) : getStore("sdr-leads");
 }
 
+// Run fn over items a few at a time, keeping results in order. Netlify bills
+// functions by how long they run, so waiting on one request at a time costs money.
+export async function mapPool(items, size, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => { while (next < items.length) { const i = next++; out[i] = await fn(items[i], i); } };
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, worker));
+  return out;
+}
+
 export async function loadAllLeads(store) {
   const { blobs } = await store.list({ prefix: "lead/" });
-  const out = [];
-  for (const b of blobs) {
-    const l = await store.get(b.key, { type: "json" });
-    if (l) out.push(l);
-  }
-  return out;
+  const leads = await mapPool(blobs, 20, (b) => store.get(b.key, { type: "json" }));
+  return leads.filter(Boolean);
 }
 
 export const saveLead = (store, lead) => store.setJSON(`lead/${lead.id}`, lead);
